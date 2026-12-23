@@ -11,6 +11,7 @@ import android.widget.RemoteViews;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Home screen widgets showing pending homework/exam deadlines.
@@ -98,27 +99,41 @@ public abstract class DeadlineWidgetProvider extends AppWidgetProvider {
 
     /** Push fresh data into every widget instance of both sizes. */
     public static void updateAll(Context context) {
+        updateWidgets(context, true, () -> pendingItems(context));
+    }
+
+    static void updateWidgets(Context context, boolean includeCompact,
+                              Supplier<List<DeadlineItem>> loadPending) {
         try {
             AppWidgetManager manager = AppWidgetManager.getInstance(context);
-            List<DeadlineItem> items = pendingItems(context);
-            updateIds(context, manager, DeadlineWidgetCompact.class,
-                    DeadlineWidgetCompact.build(context, items));
-            // The merged widget carries the deadline face (and the timetable face), so it
-            // is rendered here too: one data change repaints every widget.
-            DeadlineScheduleWidget.updateAll(context);
+            int[] compact = includeCompact ? widgetIds(context, manager, DeadlineWidgetCompact.class) : null;
+            int[] schedule = widgetIds(context, manager, DeadlineScheduleWidget.class);
+            if (compact == null && schedule == null) {
+                return;
+            }
+            // Only the layout varies by instance. An empty snapshot is still a valid result.
+            List<DeadlineItem> items = loadPending.get();
+            if (compact != null) {
+                try {
+                    manager.updateAppWidget(compact, DeadlineWidgetCompact.build(context, items));
+                } catch (Throwable ignored) {
+                    // A removed compact widget must not prevent the list widgets from updating.
+                }
+            }
+            if (schedule != null) {
+                DeadlineScheduleWidget.updateIds(context, manager, schedule, items);
+            }
         } catch (Throwable ignored) {
         }
     }
 
-    private static void updateIds(Context context, AppWidgetManager manager,
-                                  Class<? extends DeadlineWidgetProvider> provider, RemoteViews views) {
+    private static int[] widgetIds(Context context, AppWidgetManager manager,
+                                   Class<? extends AppWidgetProvider> provider) {
         try {
             int[] ids = manager.getAppWidgetIds(new ComponentName(context, provider));
-            if (ids == null || ids.length == 0) {
-                return;
-            }
-            manager.updateAppWidget(ids, views);
+            return ids == null || ids.length == 0 ? null : ids;
         } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -235,7 +250,8 @@ public abstract class DeadlineWidgetProvider extends AppWidgetProvider {
      *                in both themes, so its text is white in both. Rows drawn on a
      *                theme-following background keep the theme-dependent colours.
      */
-    static RemoteViews deadlineRow(Context context, DeadlineItem item, int index, boolean onGlass) {
+    static RemoteViews deadlineRow(Context context, DeadlineItem item, int index, boolean onGlass,
+                                    boolean showCourse) {
         RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_row);
         row.setTextViewText(R.id.r_badge, item.type);
         row.setTextColor(R.id.r_badge, typeColor(context, item.type));
@@ -244,7 +260,7 @@ public abstract class DeadlineWidgetProvider extends AppWidgetProvider {
         row.setTextViewText(R.id.r_title, title);
         row.setTextColor(R.id.r_title, primaryText(context, onGlass));
 
-        String course = AppSettings.widgetShowCourse(context)
+        String course = showCourse
                 ? (item.course == null ? "" : item.course.trim())
                 : "";
         if (course.isEmpty()) {

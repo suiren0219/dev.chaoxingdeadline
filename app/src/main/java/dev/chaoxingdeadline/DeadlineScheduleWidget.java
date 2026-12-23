@@ -3,7 +3,6 @@ package dev.chaoxingdeadline;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -89,33 +88,21 @@ public final class DeadlineScheduleWidget extends AppWidgetProvider {
     }
 
     static void updateAll(Context context) {
-        try {
-            AppWidgetManager manager = AppWidgetManager.getInstance(context);
-            int[] ids = manager.getAppWidgetIds(
-                    new ComponentName(context, DeadlineScheduleWidget.class));
-            if (ids == null || ids.length == 0) {
-                return;
-            }
-            for (int id : ids) {
-                manager.updateAppWidget(id, build(context, id));
-            }
-        } catch (Throwable ignored) {
+        DeadlineWidgetProvider.updateWidgets(context, false,
+                () -> DeadlineWidgetProvider.pendingItems(context));
+    }
+
+    static void updateIds(Context context, AppWidgetManager manager, int[] ids,
+                          List<DeadlineItem> pending) {
+        for (int id : ids) {
+            int heightDp = reportedHeightDp(manager, id);
+            manager.updateAppWidget(id, build(context, pending, -1, heightDp));
         }
     }
 
-    /**
-     * Test hook: build one face through the real path, with the row budget forced.
-     *
-     * {@code build} reads its face from SharedPreferences and its geometry from the
-     * launcher's reported widget size, neither of which a unit test can control from
-     * outside. This enters the same code with both pinned.
-     */
+    /** Test hook: render with a fixed row budget without registering a widget. */
     static RemoteViews buildForTest(Context context, int appWidgetId, int forcedRows) {
-        return build(context, appWidgetId, forcedRows, 0);
-    }
-
-    private static RemoteViews build(Context context, int appWidgetId) {
-        return build(context, appWidgetId, -1, reportedHeightDp(context, appWidgetId));
+        return build(context, DeadlineWidgetProvider.pendingItems(context), forcedRows, 0);
     }
 
     /**
@@ -124,10 +111,9 @@ public final class DeadlineScheduleWidget extends AppWidgetProvider {
      * Both the row budget and the chrome decision come from this one read, so the caller
      * passes it down rather than each part asking the framework again.
      */
-    private static int reportedHeightDp(Context context, int appWidgetId) {
+    private static int reportedHeightDp(AppWidgetManager manager, int appWidgetId) {
         try {
-            android.os.Bundle options =
-                    AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId);
+            android.os.Bundle options = manager.getAppWidgetOptions(appWidgetId);
             if (options != null) {
                 String key = android.os.Build.VERSION.SDK_INT >= 31
                         ? AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT
@@ -143,13 +129,12 @@ public final class DeadlineScheduleWidget extends AppWidgetProvider {
      * @param forcedRows row budget to use instead of the reported height; -1 to derive it
      * @param heightDp   height the launcher reported; 0 when unknown
      */
-    private static RemoteViews build(Context context, int appWidgetId, int forcedRows,
+    private static RemoteViews build(Context context, List<DeadlineItem> pending, int forcedRows,
                                      int heightDp) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_schedule);
         boolean compact = isCompact(heightDp);
 
         long now = System.currentTimeMillis();
-        List<DeadlineItem> pending = DeadlineWidgetProvider.pendingItems(context);
 
         views.setTextColor(R.id.s_header, DeadlineWidgetProvider.primaryText(context, true));
         views.setTextColor(R.id.s_updated, DeadlineWidgetProvider.mutedText(context, true));
@@ -194,9 +179,10 @@ public final class DeadlineScheduleWidget extends AppWidgetProvider {
         views.setViewVisibility(R.id.s_todo_empty, View.GONE);
         views.setViewVisibility(R.id.s_rows, View.VISIBLE);
         int shown = Math.min(pending.size(), rowBudget);
+        boolean showCourse = AppSettings.widgetShowCourse(context);
         for (int i = 0; i < shown; i++) {
             views.addView(R.id.s_rows,
-                    DeadlineWidgetProvider.deadlineRow(context, pending.get(i), i, true));
+                    DeadlineWidgetProvider.deadlineRow(context, pending.get(i), i, true, showCourse));
         }
     }
 
