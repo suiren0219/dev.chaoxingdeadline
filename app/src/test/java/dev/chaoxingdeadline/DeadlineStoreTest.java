@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -243,22 +244,61 @@ public class DeadlineStoreTest {
             AppSettings.setAutoRemoveVanished(context, false);
         }
     }
+    @Test
+    public void courseInferenceLoadsOncePerReadEvenWhenNoCoursesAreKnown() {
+        for (int i = 0; i < 12; i++) {
+            DeadlineItem row = item(DeadlineStore.TYPE_HOMEWORK, "高等数学第" + i + "章", dueIn(i + 1), "task" + i, "", "");
+            row.course = "";
+            row.courseConfidence = 0;
+            insertRaw(row);
+        }
+        AtomicInteger loads = new AtomicInteger();
+        List<DeadlineItem> unknown = store.activeItems(() -> {
+            loads.incrementAndGet();
+            return Collections.emptyList();
+        });
+        assertEquals(12, unknown.size());
+        assertEquals("", unknown.get(0).course);
+        assertEquals(1, loads.get());
 
+        store.rememberCourse("数学");
+        store.rememberCourse("高等数学");
+        List<DeadlineItem> resolved = store.activeItems(() -> {
+            loads.incrementAndGet();
+            return store.knownCourses();
+        });
+        assertEquals(2, loads.get());
+        assertEquals(12, resolved.size());
+        for (DeadlineItem row : resolved) {
+            assertEquals("高等数学", row.course);
+            assertEquals(10, row.courseConfidence);
+        }
+        assertEquals("高等数学", store.openItems().get(0).course);
+        store.blockCourseType("高等数学", DeadlineStore.TYPE_HOMEWORK, true);
+        try {
+            assertTrue(store.activeItems().isEmpty());
+            assertTrue(store.allItems().isEmpty());
+        } finally {
+            store.clearBlockedCourses();
+        }
+    }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    @Test
+    public void knownNamesAndExactIdsSkipInference() {
+        store.rememberCourse("42", "a", "", "", "英语", null);
+        DeadlineItem byId = item(DeadlineStore.TYPE_HOMEWORK, "第一课", dueIn(1), "1", "42", "a");
+        byId.course = "";
+        insertRaw(byId);
+        insertRaw(item(DeadlineStore.TYPE_HOMEWORK, "第二课", dueIn(2), "2", "42", "a"));
+        List<DeadlineItem> items = store.activeItems(() -> {
+            throw new AssertionError("no inference needed");
+        });
+        assertEquals(2, items.size());
+        assertEquals("英语", items.get(0).course);
+        assertEquals(90, items.get(0).courseConfidence);
+        assertEquals("高等数学", items.get(1).course);
+        assertEquals(100, items.get(1).courseConfidence);
+    }
 
     /** Writes a row the way an older build would have: straight into the table. */
     private void insertRaw(DeadlineItem item) {

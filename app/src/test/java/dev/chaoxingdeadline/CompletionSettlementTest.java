@@ -119,7 +119,7 @@ public class CompletionSettlementTest {
 
     @Test
     public void reappearingItemLosesItsVanishedFlag() {
-        store.upsert(item("作业", "又回来了", dueIn(48)));
+        store.upsert(item("作业", "又回来了", dueIn(TimeUnit.HOURS.toMillis(48))));
         String id = store.openItems().get(0).id;
         String courseKey = "7|9";
 
