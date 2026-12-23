@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public final class DeadlineStore extends SQLiteOpenHelper {
     private static final String DB_NAME = "deadlines.db";
@@ -352,23 +353,27 @@ public final class DeadlineStore extends SQLiteOpenHelper {
     }
 
     public String resolveCourse(DeadlineItem item) {
+        return resolveCourse(item, this::knownCourses);
+    }
+
+    private String resolveCourse(DeadlineItem item, Supplier<List<String>> courses) {
         if (item == null) {
             return "";
         }
         String name = "";
-        if (!empty(item.courseId)) {
+        if (!empty(item.courseId) && (empty(item.course) || item.courseConfidence < 90)) {
             name = findCourseName(item.courseId, item.classId);
-            if (name.isEmpty()) {
+            if (name.isEmpty() && !empty(item.classId)) {
                 name = findCourseName(item.courseId, "");
             }
         }
-        if (!name.isEmpty() && (empty(item.course) || item.courseConfidence < 90)) {
+        if (!name.isEmpty()) {
             item.course = name;
             item.courseConfidence = 90;
         }
         if (empty(item.course)) {
             String inferred = inferCourse((item.title == null ? "" : item.title) + "\n"
-                    + (item.raw == null ? "" : item.raw));
+                    + (item.raw == null ? "" : item.raw), courses);
             if (!inferred.isEmpty()) {
                 item.course = inferred;
                 item.courseConfidence = Math.max(item.courseConfidence, 10);
@@ -408,11 +413,15 @@ public final class DeadlineStore extends SQLiteOpenHelper {
     }
 
     public String inferCourse(String text) {
+        return inferCourse(text, this::knownCourses);
+    }
+
+    private static String inferCourse(String text, Supplier<List<String>> courses) {
         if (text == null || text.isEmpty()) {
             return "";
         }
         String best = "";
-        for (String course : knownCourses()) {
+        for (String course : courses.get()) {
             if (course == null || course.isEmpty()) {
                 continue;
             }
@@ -758,27 +767,13 @@ public final class DeadlineStore extends SQLiteOpenHelper {
      * re-reporting. Ordered by deadline so the most pressing is first.
      */
     public List<DeadlineItem> activeItems() {
-        ArrayList<DeadlineItem> items = new ArrayList<>();
+        return activeItems(this::knownCourses);
+    }
+
+    List<DeadlineItem> activeItems(Supplier<List<String>> loadCourses) {
         // No prune() here: this is a hot read path (5s UI poll, every widget refresh and
         // broadcast) and must not carry write side effects.
-        try (Cursor cursor = getReadableDatabase().query(
-                "deadlines", null, null, null, null, null, "due_at ASC")) {
-            while (cursor.moveToNext()) {
-                DeadlineItem item = DeadlineItem.fromCursor(cursor);
-                if (!isSupportedType(item.type)) {
-                    continue;
-                }
-                if (item.submitted || item.submissionState == DeadlineItem.SUBMISSION_SUBMITTED) {
-                    // Done: this is the one case that hides a row.
-                    continue;
-                }
-                resolveCourse(item);
-                if (!isBlocked(item.course, item.type)) {
-                    items.add(item);
-                }
-            }
-        }
-        return items;
+        return queryItems(null, null, "due_at ASC", true, loadCourses);
     }
 
     /** Homework and chapter task points are the two things this module tracks. */
@@ -1008,7 +1003,22 @@ public final class DeadlineStore extends SQLiteOpenHelper {
     }
 
     private List<DeadlineItem> queryItems(String where, String[] args, String orderBy) {
+        return queryItems(where, args, orderBy, false, this::knownCourses);
+    }
+
+    private List<DeadlineItem> queryItems(String where, String[] args, String orderBy,
+                                          boolean hideSubmitted, Supplier<List<String>> loadCourses) {
         ArrayList<DeadlineItem> items = new ArrayList<>();
+        // One lazy snapshot per cursor, including an empty result. Never cache across refreshes.
+        Supplier<List<String>> courses = new Supplier<>() {
+            private List<String> names;
+
+            @Override
+            public List<String> get() {
+                if (names == null) names = loadCourses.get();
+                return names;
+            }
+        };
         try (Cursor cursor = getReadableDatabase().query(
                 "deadlines", null, where, args, null, null, orderBy)) {
             while (cursor.moveToNext()) {
@@ -1016,7 +1026,10 @@ public final class DeadlineStore extends SQLiteOpenHelper {
                 if (!isSupportedType(item.type)) {
                     continue;
                 }
-                resolveCourse(item);
+                if (hideSubmitted && (item.submitted || item.submissionState == DeadlineItem.SUBMISSION_SUBMITTED)) {
+                    continue;
+                }
+                resolveCourse(item, courses);
                 if (!isBlocked(item.course, item.type)) {
                     items.add(item);
                 }
