@@ -524,7 +524,6 @@ public final class SettingsActivity extends BaseActivity {
             if (removed > 0) {
                 DeadlineNotifier.rescheduleAll(this);
                 DeadlineWidgetProvider.updateAll(this);
-                DeadlineScheduleWidget.updateAll(this);
                 Toast.makeText(this, "已合并 " + removed + " 条重复记录", Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(this, "没有需要清理的重复记录", Toast.LENGTH_SHORT).show();
